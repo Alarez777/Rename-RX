@@ -68,11 +68,104 @@ impl WindowControlsStyle {
     }
 }
 
+/// The interface scale percentage, persisted between launches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "UiScaleWire", into = "UiScaleWire")]
+pub(crate) struct UiScale(u16);
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl UiScale {
+    /// Same limits as egui's native keyboard zoom.
+    const MIN_PERCENT: u16 = 20;
+    const MAX_PERCENT: u16 = 500;
+
+    pub(crate) const ALL: [Self; 5] = [Self(90), Self(100), Self(110), Self(125), Self(150)];
+
+    pub(crate) const fn from_percent(percent: u16) -> Self {
+        if percent < Self::MIN_PERCENT {
+            Self(Self::MIN_PERCENT)
+        } else if percent > Self::MAX_PERCENT {
+            Self(Self::MAX_PERCENT)
+        } else {
+            Self(percent)
+        }
+    }
+
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the rounded value is clamped to the 20..=500 percent range"
+    )]
+    pub(crate) fn from_zoom_factor(factor: f32) -> Self {
+        let percent = (factor * 100.0)
+            .round()
+            .clamp(f32::from(Self::MIN_PERCENT), f32::from(Self::MAX_PERCENT));
+        Self(percent as u16)
+    }
+
+    pub(crate) const fn percent(self) -> u16 {
+        self.0
+    }
+
+    pub(crate) fn label(self) -> String {
+        format!("{}%", self.percent())
+    }
+
+    pub(crate) fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged)]
+enum UiScaleWire {
+    Percent(u16),
+    Legacy(LegacyUiScale),
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LegacyUiScale {
+    Small,
+    Normal,
+    Large,
+    ExtraLarge,
+    Largest,
+}
+
+impl From<UiScaleWire> for UiScale {
+    fn from(wire: UiScaleWire) -> Self {
+        match wire {
+            UiScaleWire::Percent(percent) => Self::from_percent(percent),
+            UiScaleWire::Legacy(legacy) => Self::from_percent(match legacy {
+                LegacyUiScale::Small => 90,
+                LegacyUiScale::Normal => 100,
+                LegacyUiScale::Large => 110,
+                LegacyUiScale::ExtraLarge => 125,
+                LegacyUiScale::Largest => 150,
+            }),
+        }
+    }
+}
+
+impl From<UiScale> for UiScaleWire {
+    fn from(scale: UiScale) -> Self {
+        Self::Percent(scale.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemePreference,
     pub(crate) window_controls: WindowControlsStyle,
+    pub(crate) ui_scale: UiScale,
     /// Tools hidden from the rule panel. Storing only hidden tools keeps new
     /// tools visible when they are added in a later version.
     pub(crate) hidden_tools: BTreeSet<Tool>,
@@ -166,6 +259,55 @@ mod tests {
             serde_json::from_str(r#"{"theme":"light","window_controls":"adwaita"}"#).unwrap();
 
         assert!(settings.hidden_tools.is_empty());
+        assert_eq!(settings.ui_scale, UiScale::default());
+    }
+
+    #[test]
+    fn ui_scale_round_trips() {
+        let scales = [
+            UiScale::from_percent(130),
+            UiScale::from_percent(150),
+            UiScale::from_percent(500),
+        ];
+        for scale in scales {
+            let settings = Settings {
+                ui_scale: scale,
+                ..Settings::default()
+            };
+
+            let json = serde_json::to_string(&settings).unwrap();
+            let restored: Settings = serde_json::from_str(&json).unwrap();
+
+            assert!(json.contains(&format!("\"ui_scale\":{}", scale.percent())));
+            assert_eq!(restored.ui_scale, scale);
+        }
+    }
+
+    #[test]
+    fn legacy_ui_scale_names_load_as_percentages() {
+        let legacy = [
+            ("small", 90),
+            ("normal", 100),
+            ("large", 110),
+            ("extra_large", 125),
+            ("largest", 150),
+        ];
+        for (name, percent) in legacy {
+            let json = format!(r#"{{"ui_scale":"{name}"}}"#);
+            let settings: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(settings.ui_scale.percent(), percent, "{name}");
+        }
+    }
+
+    #[test]
+    fn zoom_factor_round_trips_to_percent() {
+        for percent in [20, 90, 100, 110, 125, 150, 500] {
+            let scale = UiScale::from_percent(percent);
+            assert_eq!(UiScale::from_zoom_factor(scale.factor()), scale);
+        }
+        assert_eq!(UiScale::from_zoom_factor(1.4).percent(), 140);
+        assert_eq!(UiScale::from_percent(1).percent(), 20);
+        assert_eq!(UiScale::from_percent(9999).percent(), 500);
     }
 
     #[test]
