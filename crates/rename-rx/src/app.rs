@@ -3367,18 +3367,7 @@ fn rule_rows(
     if let Some(request) = request {
         match request.action {
             RuleActionIcon::Add => {
-                if let Some(kind) = rules.rules().get(request.index).map(Rule::kind) {
-                    // Pressing + means the rule type is wanted, so the source
-                    // row must be active too.
-                    if let Some(source) = rules.rules_mut().get_mut(request.index) {
-                        source.enable();
-                    }
-
-                    let mut rule = Rule::default_for(kind);
-                    rule.enable();
-                    rules.insert(request.index + 1, rule);
-                    changed = true;
-                }
+                changed = add_duplicate_rule(rules, request.index).is_some();
             }
             RuleActionIcon::Remove => {
                 if rules.remove(request.index).is_some() {
@@ -3399,6 +3388,39 @@ fn removable_rules(rules: &RuleSet) -> Vec<bool> {
         .iter()
         .map(|rule| !seen.insert(rule.kind()))
         .collect()
+}
+
+/// Adds an enabled duplicate of the rule at `index` after its existing kind.
+///
+/// Pressing `+` means the rule type is wanted, so the source row is enabled
+/// too. Returns the inserted index, or `None` if `index` is out of range.
+fn add_duplicate_rule(rules: &mut RuleSet, index: usize) -> Option<usize> {
+    let kind = {
+        let source = rules.rules_mut().get_mut(index)?;
+        source.enable();
+        source.kind()
+    };
+
+    let mut rule = Rule::default_for(kind);
+    rule.enable();
+    let insert_at = duplicate_insert_index(rules.rules(), index);
+    rules.insert(insert_at, rule);
+    Some(insert_at)
+}
+
+/// Returns where to insert a duplicate of the rule at `index`.
+///
+/// Duplicates of a rule kind stay in order: each new one goes after the last
+/// rule of that kind, so repeated `+` presses append instead of reversing.
+fn duplicate_insert_index(rules: &[Rule], index: usize) -> usize {
+    let Some(kind) = rules.get(index).map(Rule::kind) else {
+        return index.saturating_add(1);
+    };
+
+    rules
+        .iter()
+        .rposition(|rule| rule.kind() == kind)
+        .map_or(rules.len(), |last| last + 1)
 }
 
 fn tool_for_kind(kind: RuleKind) -> Tool {
@@ -4967,6 +4989,117 @@ mod tests {
             .find(|(key, _)| *key == OsStr::new("XDG_ACTIVATION_TOKEN"))
             .and_then(|(_, value)| value);
         assert_eq!(token, Some(OsStr::new("token-123")));
+    }
+
+    #[test]
+    fn duplicate_insert_index_follows_the_last_rule_of_its_kind() {
+        let rules: Vec<Rule> = [
+            RuleKind::Replace,
+            RuleKind::Insert,
+            RuleKind::Replace,
+            RuleKind::Prefix,
+        ]
+        .into_iter()
+        .map(Rule::default_for)
+        .collect();
+
+        assert_eq!(duplicate_insert_index(&rules, 0), 3);
+        assert_eq!(duplicate_insert_index(&rules, 1), 2);
+    }
+
+    fn tag_rule(rule: &mut Rule, tag: u32) {
+        match rule {
+            Rule::Replace(rule) => rule.replace = tag.to_string(),
+            Rule::Regex(rule) => rule.replacement = tag.to_string(),
+            Rule::Insert(rule) => rule.text = tag.to_string(),
+            Rule::Keep(rule) => rule.position = tag,
+            Rule::Remove(rule) => rule.position = tag,
+            Rule::Move(rule) => rule.offset = tag,
+            Rule::Serialize(rule) => rule.prefix = tag.to_string(),
+            Rule::Prefix(rule) | Rule::Suffix(rule) => rule.text = tag.to_string(),
+            Rule::Case(rule) => {
+                rule.mode = match tag {
+                    0 => CaseMode::Lower,
+                    1 => CaseMode::Title,
+                    2 => CaseMode::Upper,
+                    _ => unreachable!("case tags are 0..=2"),
+                };
+            }
+            Rule::NewName(_) | Rule::Extension(_) => {
+                panic!("rule kind does not support +");
+            }
+        }
+    }
+
+    fn rule_tag(rule: &Rule) -> String {
+        match rule {
+            Rule::Replace(rule) => rule.replace.clone(),
+            Rule::Regex(rule) => rule.replacement.clone(),
+            Rule::Insert(rule) => rule.text.clone(),
+            Rule::Keep(rule) => rule.position.to_string(),
+            Rule::Remove(rule) => rule.position.to_string(),
+            Rule::Move(rule) => rule.offset.to_string(),
+            Rule::Serialize(rule) => rule.prefix.clone(),
+            Rule::Prefix(rule) | Rule::Suffix(rule) => rule.text.clone(),
+            Rule::Case(rule) => match rule.mode {
+                CaseMode::Lower => "0".to_owned(),
+                CaseMode::Title => "1".to_owned(),
+                CaseMode::Upper => "2".to_owned(),
+            },
+            Rule::NewName(_) | Rule::Extension(_) => {
+                panic!("rule kind does not support +");
+            }
+        }
+    }
+
+    #[test]
+    fn add_duplicate_rule_keeps_every_repeatable_tool_in_order() {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.can_duplicate()) {
+            let kind = tool
+                .rule_kind()
+                .expect("repeatable tools map to a rule kind");
+            let mut rules = RuleSet::default();
+            let index = rules
+                .rules()
+                .iter()
+                .position(|rule| rule.kind() == kind)
+                .expect("the default rule set includes every rule kind");
+            tag_rule(&mut rules.rules_mut()[index], 0);
+
+            for tag in 1..=2 {
+                let inserted =
+                    add_duplicate_rule(&mut rules, index).expect("the source rule index is valid");
+                tag_rule(&mut rules.rules_mut()[inserted], tag);
+            }
+
+            assert!(rules.rules()[index].enabled(), "{}", tool.label());
+            let indices: Vec<usize> = rules
+                .rules()
+                .iter()
+                .enumerate()
+                .filter(|(_, rule)| rule.kind() == kind)
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(
+                indices,
+                vec![index, index + 1, index + 2],
+                "{} duplicates must stay together",
+                tool.label()
+            );
+
+            let tags: Vec<String> = rules
+                .rules()
+                .iter()
+                .filter(|rule| rule.kind() == kind)
+                .map(rule_tag)
+                .collect();
+            assert_eq!(
+                tags,
+                ["0", "1", "2"],
+                "{} duplicates must keep their order",
+                tool.label()
+            );
+        }
     }
 
     #[test]

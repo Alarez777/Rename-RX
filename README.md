@@ -75,8 +75,8 @@ Rules are applied from top to bottom, with per-rule options where needed:
 
 Rules can be enabled or disabled with their checkbox or by double-clicking the
 rule name. Rules that can repeat show a `+` button on the first instance; each
-duplicate is inserted below and shows a `−` to remove it. The order shown in the
-panel is the execution order.
+duplicate is added below the last instance of that rule and shows a `−` to
+remove it. The order shown in the panel is the execution order.
 
 Serialize pads automatically by default: the width follows the largest number
 in the batch, with a minimum of two digits (`5 files → 01 … 05`), so a short
