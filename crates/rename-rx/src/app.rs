@@ -20,7 +20,7 @@ use rename_rx_core::{
 };
 
 use crate::instance::InstanceServer;
-use crate::settings::{self, Settings, ThemePreference, WindowControlsStyle};
+use crate::settings::{self, Settings, ThemePreference, UiScale, WindowControlsStyle};
 use crate::theme::{self, Palette, semibold};
 use crate::tools::{Tool, ToolState, show_tools_used_by};
 
@@ -382,6 +382,7 @@ impl RenameRxApp {
         theme::install(&cc.egui_ctx);
 
         let settings = Settings::load();
+        cc.egui_ctx.set_zoom_factor(settings.ui_scale.factor());
         let system_dark = settings::detect_system_dark();
         let theme = settings.theme.resolve(system_dark);
         theme::set(&cc.egui_ctx, theme);
@@ -455,6 +456,17 @@ impl RenameRxApp {
     }
 
     // ---------------------------------------------------------------- theme
+
+    /// Persists native egui zoom changes, such as the keyboard shortcuts.
+    fn sync_ui_scale(&mut self, ctx: &egui::Context) {
+        let actual = UiScale::from_zoom_factor(ctx.zoom_factor());
+        if actual == self.settings.ui_scale {
+            return;
+        }
+
+        self.settings.ui_scale = actual;
+        self.settings.save();
+    }
 
     fn poll_system_theme(&mut self, ctx: &egui::Context) {
         if self.settings.theme != ThemePreference::System {
@@ -1661,6 +1673,7 @@ impl RenameRxApp {
         let mut open = self.modals.settings;
         let mut preference = self.settings.theme;
         let mut window_controls = self.settings.window_controls;
+        let mut ui_scale = self.settings.ui_scale;
         let desktop_state = crate::desktop::state();
         let legacy_launcher = crate::desktop::legacy_launcher();
         let nemo_state = crate::nemo::state();
@@ -1706,6 +1719,33 @@ impl RenameRxApp {
                             RichText::new(
                                 "System follows the desktop's light or dark preference. \
                                  If the desktop does not report one, Rename RX uses dark.",
+                            )
+                            .size(12.0)
+                            .color(palette.secondary),
+                        );
+
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("Interface size")
+                                .size(13.0)
+                                .color(palette.text),
+                        );
+                        ui.add_space(4.0);
+                        ui.scope(|ui| {
+                            style_controls(ui, &palette);
+                            ComboBox::from_id_salt("ui_scale_modal")
+                                .selected_text(ui_scale.label())
+                                .width(130.0)
+                                .show_ui(ui, |ui| {
+                                    for scale in UiScale::ALL {
+                                        ui.selectable_value(&mut ui_scale, scale, scale.label());
+                                    }
+                                });
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Scales the whole interface, including text and controls.",
                             )
                             .size(12.0)
                             .color(palette.secondary),
@@ -1979,6 +2019,12 @@ impl RenameRxApp {
 
         if window_controls != self.settings.window_controls {
             self.settings.window_controls = window_controls;
+            self.settings.save();
+        }
+
+        if ui_scale != self.settings.ui_scale {
+            self.settings.ui_scale = ui_scale;
+            ctx.set_zoom_factor(ui_scale.factor());
             self.settings.save();
         }
     }
@@ -3020,6 +3066,7 @@ impl eframe::App for RenameRxApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        self.sync_ui_scale(&ctx);
         self.poll_system_theme(&ctx);
         self.poll_incoming(&ctx);
         if self.settings.window_controls.resolved() == WindowControlsStyle::Adwaita {

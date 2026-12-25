@@ -120,6 +120,8 @@ The **Presets** view saves the complete rule configuration under a name:
 ### Appearance
 
 - Adwaita-style dark and light themes, or follow the system preference.
+- Interface size selector with native `Ctrl++`, `Ctrl+-`, and `Ctrl+0` zoom
+  shortcuts; the chosen size is remembered between launches.
 - Custom Adwaita headerbar with minimize, maximize/restore, close, dragging and
   resize edges.
 - Rounded window corners when the compositor supports transparency; square
@@ -131,6 +133,9 @@ The **Presets** view saves the complete rule configuration under a name:
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+O` | Add files |
+| `Ctrl++`, `Ctrl+=` | Increase interface size |
+| `Ctrl+-` | Decrease interface size |
+| `Ctrl+0` | Reset interface size to 100% |
 | `Ctrl+A` | Select all files |
 | `Delete` | Remove selected files from the list |
 | `Ctrl+Enter` | Rename |
